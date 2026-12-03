@@ -4,6 +4,7 @@
 #imports python & changes abbreviation to pg
 import pygame as pg
 import ast
+from random import randint
 
 from os import path
 #imports sprites
@@ -73,11 +74,12 @@ class Game:
         self.pickup_snd = pg.mixer.Sound(path.join(self.snd_dir, "audio_pickup.wav"))
         self.jump_sound = pg.mixer.Sound(path.join(self.snd_dir, "audio_pickup.wav"))
         self.map = Map(path.join(self.game_dir, map))
-
+        #added the try and except to fix the error with the high score file not being created
         try:
+            #added the encoding to utf-8 to fix the error with the high score file
             with open(self.game_save_file, 'x', encoding="utf-8") as file:
-                file.write("hello world!")
-            print("file created successfully!")
+                file.write("0")
+            print("High score file created.")
         except FileExistsError:
             print("File already exists")
 
@@ -103,7 +105,26 @@ class Game:
         self.all_houses = pg.sprite.Group()
 
         # player fish and items
-        self.fish_collection = [Fish()]
+        # The player starts without fish. Their first fishing attempt uses the roulette.
+        self.fish_collection = []
+        self.fishing_state = None
+        self.fishing_message = ""
+        self.fishing_message_until = 0
+        self.fishing_bite_at = 0
+        self.fishing_bite_deadline = 0
+        self.fishing_result_until = 0
+        self.fishing_selected_fish = None
+        self.fishing_spin_started = 0
+        self.fishing_last_spin = 0
+        self.fishing_spin_interval = 70
+        self.fishing_spin_index = 0
+        self.fishing_fish_names = [
+            "Salmon", "Trout", "Bass", "Catfish", "Pike",
+            "Rainbow Trout", "Walleye", "Perch", "Bluegill", "Crappie",
+            "Sturgeon", "Muskellunge", "Jellyfish", "Eel", "Swordfish",
+            "Golden Trout", "Fish with gun", "Shark", "Whale", "Kraken",
+            "Mermaid", "Sea Serpent", "Alien", "Godzilla", "Fisherman"
+        ]
         self.nets = [Net()]
         self.evolution_stones = 0
 
@@ -202,7 +223,7 @@ class Game:
                          for item in save_data.get("nets", [])]
 
             saved_fish = save_data.get("fish", [])
-            if saved_fish:
+            if "fish" in save_data:
                 self.fish_collection = []
                 for item in saved_fish:
                     fish = Fish()
@@ -219,6 +240,83 @@ class Game:
             print("Game progress loaded!")
         except (OSError, ValueError, TypeError, KeyError) as error:
             print("Could not load save file:", error)
+#added and changed to make it so that the player can fish and catch a fish when the fishing state is "bite" and the player presses the space key
+    # Start fishing when the player is close enough to a lake.
+    def start_fishing(self):
+        if self.fishing_state is not None:
+            return
+
+        now = pg.time.get_ticks()
+
+        # If the player has no fish, use the roulette to award a permanent starter fish.
+        if not self.fish_collection:
+            self.fishing_state = "roulette"
+            self.fishing_selected_fish = Fish(random_traits=False)
+            self.fishing_spin_started = now
+            self.fishing_last_spin = now
+            self.fishing_spin_interval = 70
+            self.fishing_spin_index = 0
+            self.fishing_message = "Choosing your first fish..."
+            self.fishing_message_until = 0
+        else:
+            self.fishing_state = "waiting"
+            self.fishing_bite_at = now + randint(3000, 7000)
+            self.fishing_message = "You cast your line. Wait for a bite..."
+            self.fishing_message_until = 0
+
+    # Update the fishing timer and the first-fish roulette animation.
+    def update_fishing(self):
+        now = pg.time.get_ticks()
+        if self.fishing_state is None:
+            if self.fishing_message and self.fishing_message_until and now >= self.fishing_message_until:
+                self.fishing_message = ""
+            return
+
+        if self.fishing_state == "waiting" and now >= self.fishing_bite_at:
+            self.fishing_state = "bite"
+            self.fishing_bite_deadline = now + 3000
+            self.fishing_message = "A fish is biting! Press SPACE!"
+
+        elif self.fishing_state == "bite" and now >= self.fishing_bite_deadline:
+            self.fishing_state = None
+            self.fishing_message = "The fish got away. Press F to try again."
+            self.fishing_message_until = now + 3000
+
+        elif self.fishing_state == "result" and now >= self.fishing_result_until:
+            self.fishing_state = None
+
+        elif self.fishing_state == "roulette":
+            elapsed = now - self.fishing_spin_started
+            # The roulette slows down as it approaches the selected fish.
+            self.fishing_spin_interval = 70 + int((min(elapsed, 3500) / 3500) ** 2 * 300)
+
+            if now - self.fishing_last_spin >= self.fishing_spin_interval:
+                self.fishing_last_spin = now
+                self.fishing_spin_index = (self.fishing_spin_index + 1) % len(self.fishing_fish_names)
+
+            if elapsed >= 3500:
+                fish = self.fishing_selected_fish
+                self.fish_collection.append(fish)
+                self.fishing_spin_index = self.fishing_fish_names.index(fish.name)
+                self.fishing_selected_fish = None
+                self.fishing_state = "result"
+                self.fishing_result_until = now + 1400
+                self.fishing_message = "Your first fish is " + fish.name + "! It has been added permanently."
+                self.fishing_message_until = now + 3500
+                self.save_game()
+
+    # Catch a normal fish after the player reacts to the bite.
+    def catch_fishing_fish(self):
+        fish = Fish()
+        self.fish_collection.append(fish)
+        self.fishing_state = None
+        self.fishing_message = "You caught a " + fish.rarity + " " + fish.name + "!"
+        self.fishing_message_until = pg.time.get_ticks() + 3500
+        self.save_game()
+
+    # The player must always keep at least one fish.
+    def can_remove_fish(self):
+        return len(self.fish_collection) > 1
 
     def can_fish(self):
         for lake in self.all_lakes:
@@ -270,7 +368,7 @@ class Game:
         elif self.show_fish and pg.K_1 <= key <= pg.K_9:
             fish_number = key - pg.K_1
             if fish_number < len(self.fish_collection):
-                if len(self.fish_collection) <= 1:
+                if not self.can_remove_fish():
                     self.shop_message = "You must keep at least one fish."
                 else:
                     fish = self.fish_collection[fish_number]
@@ -313,10 +411,18 @@ class Game:
                         self.shop_message = "Welcome! Choose an option below."
                     else:
                         print("You need to be near a merchant!")
+#added this code to make it so that the player can stop fishing by pressing the escape key and to make it so that the player can catch a fish by pressing the space key when the fishing state is
+                elif self.fishing_state is not None:
+                    if event.key == pg.K_SPACE and self.fishing_state == "bite":
+                        self.catch_fishing_fish()
+                    elif event.key == pg.K_ESCAPE and self.fishing_state in ("waiting", "bite"):
+                        self.fishing_state = None
+                        self.fishing_message = "You stopped fishing."
+                        self.fishing_message_until = pg.time.get_ticks() + 2500
 
                 elif event.key == pg.K_f:
                     if self.can_fish():
-                        print("You can fish here!")
+                        self.start_fishing()
                     else:
                         print("You need to be near a lake!")
 
@@ -340,6 +446,8 @@ class Game:
     #updating the screen and all of the sprites
     def update(self):
         self.all_sprites.update()
+        #to make it so that the player can fish and catch a fish when the fishing state is "bite" and the player presses the space key
+        self.update_fishing()
 
     #drawing the screen and all of the sprites
     def draw(self):
@@ -373,6 +481,25 @@ class Game:
                 self.draw_text("Press the fish number to sell it.", 18, WHITE, 400, 315)
 
             self.draw_text(self.shop_message, 18, YELLOW, 30, HEIGHT - 45)
+#added this code to make it so that the player can see the fishing messages and the first-fish roulette over the game
+        # Display fishing messages and the first-fish roulette over the game.
+        if self.fishing_state is not None or self.fishing_message:
+            overlay = pg.Surface((WIDTH, HEIGHT), pg.SRCALPHA)
+            overlay.fill((0, 0, 0, 150))
+            self.screen.blit(overlay, (0, 0))
+
+            if self.fishing_state in ("roulette", "result"):
+                current_name = self.fishing_fish_names[self.fishing_spin_index]
+                self.draw_text("YOUR FIRST FISH", 34, WHITE, WIDTH // 2 - 150, HEIGHT // 2 - 100)
+                self.draw_text(current_name, 30, YELLOW, WIDTH // 2 - 100, HEIGHT // 2 - 35)
+                if self.fishing_state == "roulette":
+                    self.draw_text("The roulette is slowing down...", 20, WHITE, WIDTH // 2 - 150, HEIGHT // 2 + 25)
+                else:
+                    self.draw_text("Fish selected!", 20, WHITE, WIDTH // 2 - 75, HEIGHT // 2 + 25)
+            else:
+                self.draw_text(self.fishing_message, 24, WHITE, 30, HEIGHT - 90)
+                if self.fishing_state == "bite":
+                    self.draw_text("PRESS SPACE!", 32, YELLOW, WIDTH // 2 - 110, HEIGHT // 2)
 
         pg.display.flip()
 

@@ -13,32 +13,36 @@ vec = pg.math.Vector2
 def collide_hit_rect(one, two):
     return one.hit_rect.colliderect(two.rect)
 
-def collide_with_walls(sprite, group, dir):
-    # check for x collision
-    if dir == 'x':
-        # checking to see if we've collided with hitrects
-        hits = pg.sprite.spritecollide(sprite, group, False, collide_hit_rect)
-        if hits:
-            # this line checks to see if we're to the left of the wall
-            if hits[0].rect.centerx > sprite.hit_rect.centerx:
-                # reposition the player (sprite) to the left side of the wall
-                sprite.pos.x = hits[0].rect.left - sprite.hit_rect.width / 2
-            if hits[0].rect.centerx < sprite.hit_rect.centerx:
-                sprite.pos.x = hits[0].rect.right + sprite.hit_rect.width / 2 
-            sprite.vel.x = 0
-            sprite.hit_rect.centerx = sprite.pos.x
-    if dir == 'y':
-        # checking to see if we've collided with hitrects
-        hits = pg.sprite.spritecollide(sprite, group, False, collide_hit_rect)
-        if hits:
-            # this line checks to see if we're above the wall
-            if hits[0].rect.centery > sprite.hit_rect.centery:
-                # reposition the player (sprite) to the top of the wall
-                sprite.pos.y = hits[0].rect.top - sprite.hit_rect.height / 2
-            if hits[0].rect.centery < sprite.hit_rect.centery:
-                sprite.pos.y = hits[0].rect.bottom + sprite.hit_rect.height / 2 
-            sprite.vel.y = 0
-            sprite.hit_rect.centery = sprite.pos.y
+#changed the collision as before did not return anything, now when a collision occurs it returns true and the player can no longer move in that direction
+#got part of the code from CS50 and modified it to fit my game
+def collide_with_walls(sprite, group, direction):
+    #line below is from CS50, but I modified it to fit my game and added a return statement to return true if a collision occurs
+    """Resolve collisions on one axis. Return True if a collision occurred."""
+    hits = pg.sprite.spritecollide(sprite, group, False, collide_hit_rect)
+    if not hits:
+        return False
+
+    wall = hits[0]
+    #also changed dir to direction to make it more clear and easier to understand for myself
+    if direction == "x":
+        #the code below is checking if the wall is to the left or right of the player and then moving the player to the left or right of the wall
+        if wall.rect.centerx > sprite.hit_rect.centerx:
+            sprite.pos.x = wall.rect.left - sprite.hit_rect.width / 2
+        else:
+            sprite.pos.x = wall.rect.right + sprite.hit_rect.width / 2
+        sprite.vel.x = 0
+        #with the help of Chatgpt decided to round the position of the player to make it more accurate and not have the player get stuck in the wall 
+        sprite.hit_rect.centerx = round(sprite.pos.x)
+
+    elif direction == "y":
+        if wall.rect.centery > sprite.hit_rect.centery:
+            sprite.pos.y = wall.rect.top - sprite.hit_rect.height / 2
+        else:
+            sprite.pos.y = wall.rect.bottom + sprite.hit_rect.height / 2
+        sprite.vel.y = 0
+        sprite.hit_rect.centery = round(sprite.pos.y)
+
+    return True
 
 #making class player, wall, coin, and mob
 class Player(Sprite):
@@ -53,7 +57,9 @@ class Player(Sprite):
         self.image.set_colorkey(BLACK)
         # self.image.fill(WHITE)
         self.rect = self.image.get_rect()
-        self.hit_rect = PLAYER_HIT_RECT
+        #made the self.hit_rect to be the same as the player hitbox in settings.py
+        #so that the player can collide with walls and coins
+        self.hit_rect = PLAYER_HIT_RECT.copy()
         self.vel = vec(0,0)
         self.acc = vec(0,0)
         self.pos = vec(x*TILESIZE,y*TILESIZE)
@@ -68,12 +74,11 @@ class Player(Sprite):
         print(self.pos)
 
 #making the keys for player movement and the direction of the player
+#changed small bits of code to debug and fix key binds and movement
     def get_keys(self):
-        # self.vel = vec(0,0)
         self.dir = "none"
         keys = pg.key.get_pressed()
 
-        # stop player movement while the merchant store is open
         if self.game.shop_open:
             self.acc = vec(0, 0)
             self.vel = vec(0, 0)
@@ -81,38 +86,54 @@ class Player(Sprite):
 
         if keys[pg.K_LEFT] or keys[pg.K_a]:
             self.acc.x = -PLAYER_SPEED
-        if keys[pg.K_RIGHT] or keys[pg.K_d]:
-            self.dir = "right"
+            self.dir = "left"
+        #changed the if to elif to fix the issue of the player moving diagonally when pressing two keys at once
+        elif keys[pg.K_RIGHT] or keys[pg.K_d]:
             self.acc.x = PLAYER_SPEED
+            self.dir = "right"
+
         if keys[pg.K_UP] or keys[pg.K_w]:
             self.acc.y = -PLAYER_SPEED
-        if keys[pg.K_DOWN] or keys[pg.K_s]:
+        #same here 
+        elif keys[pg.K_DOWN] or keys[pg.K_s]:
             self.acc.y = PLAYER_SPEED
+
+        # Normalize diagonal input so diagonal movement is not faster.
+        if self.acc.x and self.acc.y:
+            self.acc *= 0.7071
+
         if keys[pg.K_p]:
             self.pos = self.spawn_pos.copy()
             self.vel = vec(0, 0)
             self.acc = vec(0, 0)
             self.hit_rect.center = self.pos
             self.rect.center = self.pos
-            # check to see if player is moving diagonaly
-        # if keys[pg.K_SPACE]:
-        #     self.jump()
-        # if self.vel.x != 0 and self.vel.y != 0:
-            self.vel *= 0.7071
+
     def animate(self):
-        # use the time element to get now
         now = pg.time.get_ticks()
-        if self.dir == "none":
-            if now - self.last_update > 350:
-                self.last_update = now
-                self.current_frame = (self.current_frame + 1) % len(self.idle_frames)
-                bottom = self.rect.bottom
-                self.image = self.idle_frames[self.current_frame]
-                self.image.set_colorkey(BLACK)
-                self.rect = self.image.get_rect()
-                self.rect.bottom = bottom
-        elif self.dir == "right":
-            pass
+        #added moving variable to check if the player is moving or not, if not then the player will be idle
+        moving = self.acc.length_squared() > 0
+        #used to check if the player is moving or not, if not then the player will be idle
+        frames = self.run_frames if moving else self.idle_frames
+        if not frames:
+            return
+        #made the animation speed faster by changing the time from 350 to 150
+        if now - self.last_update > 150:
+            self.last_update = now
+            self.current_frame = (self.current_frame + 1) % len(frames)
+            bottom = self.rect.bottom
+            #added centerx to keep the player in the same position when changing frames
+            centerx = self.rect.centerx
+            self.image = frames[self.current_frame].copy()
+            self.image.set_colorkey(BLACK)
+            #added the if statement to flip the player image when moving left
+            if self.dir == "left":
+                self.image = pg.transform.flip(self.image, True, False)
+            self.rect = self.image.get_rect()
+            self.rect.bottom = bottom
+            self.rect.centerx = centerx
+        #removed the elif self.dir == "right": because it was causing the player to not animate when moving right
+
     def load_images(self):
         self.idle_frames = [self.spritesheet.get_image(0,0,TILESIZE, TILESIZE),
                             self.spritesheet.get_image(TILESIZE,0,TILESIZE, TILESIZE)
@@ -365,11 +386,11 @@ class Fish:
             if type == 2:
                 self.name = "Sea Serpent"
             if type == 3:
-                self.name = "Alien???"
+                self.name = "Alien"
             if type == 4:
-                self.name = "Godzilla???"
+                self.name = "Godzilla"
             if type == 5:
-                self.name = "Fisherman???"
+                self.name = "Fisherman"
         else:
             self.rarity = "legendary"
             if type == 1:
@@ -589,59 +610,33 @@ class Attack_3:
 
 
 class Special_Attack:
-    def __init__(self, name, damage, accuracy):
-        if self.fish.trait == "glowing":
-            self.name = "Glowing Strike"
-            self.fish.attack_1 += randint(10, 30)
-            self.accuracy = 80
-        if self.fish.trait == "poisonous":
-            self.name = "Poisonous Strike"
-            self.fish.attack_1 += randint(10, 30)
-            self.accuracy = 70
-        if self.fish.trait == "electric":
-            self.name = "Electric Strike"
-            self.fish.attack_1 += randint(10, 30)
-            self.accuracy = 75
-        if self.fish.trait == "frozen":
-            self.name = "Frozen Strike"
-            self.fish.attack_1 += randint(15, 30)
-            self.accuracy = 85
-        if self.fish.trait == "fiery":
-            self.name = "Fiery Strike"
-            self.fish.attack_1 += randint(25, 45)
-            self.accuracy = 65
-        if self.fish.trait == "radioactive":
-            self.name = "Radioactive Strike"
-            self.fish.attack_1 += randint(30, 50)
-            self.accuracy = 60
-        if self.fish.trait == "mutated":
-            self.name = "Mutated Strike"
-            self.fish.attack_1 += randint(40, 60)
-            self.accuracy = 55
-        if self.fish.trait == "invisible":
-            self.name = "Invisible Strike"
-            self.fish.attack_1 += randint(5, 15)
-            self.accuracy = 90
-        if self.fish.trait == "ugly":
-            self.name = "Ugly Strike"
-            self.fish.attack_1 += randint(1, 10)
-            self.accuracy = 95
-        if self.fish.trait == "mogging":
-            self.name = "Mogging Strike"
-            self.fish.attack_1 += randint(40, 50)
-            self.accuracy = 50
-        if self.fish.trait == "agressive":
-            self.name = "Agressive Strike"
-            self.fish.attack_1 += randint(10, 30)
-            self.accuracy = 80
-        if self.fish.trait == "weird":
-            self.name = "Weird Strike"
-            self.fish.attack_1 += randint(20, 40)
-            self.accuracy = 70
-        if self.fish.trait == "strong":
-            self.name = "Strong Strike"
-            self.fish.attack_1 += randint(30, 50)
-            self.accuracy = 60
+    #added the code under this class to make the special attack based on the fish trait and have a random damage range based on the trait
+    """Build a special attack from a fish's trait without changing its base stats."""
+    #made special attack a library rather than a huge if statement to make it easier to add new traits and attacks in the future
+    TRAIT_ATTACKS = {
+        "glowing": ("Glowing Strike", 10, 30, 80),
+        "poisonous": ("Poisonous Strike", 10, 30, 70),
+        "electric": ("Electric Strike", 10, 30, 75),
+        "frozen": ("Frozen Strike", 15, 30, 85),
+        "fiery": ("Fiery Strike", 25, 45, 65),
+        "radioactive": ("Radioactive Strike", 30, 50, 60),
+        "mutated": ("Mutated Strike", 40, 60, 55),
+        "invisible": ("Invisible Strike", 5, 15, 90),
+        "ugly": ("Ugly Strike", 1, 10, 95),
+        "mogging": ("Mogging Strike", 40, 50, 50),
+        "agressive": ("Aggressive Strike", 10, 30, 80),
+        "weird": ("Weird Strike", 20, 40, 70),
+        "strong": ("Strong Strike", 30, 50, 60),
+    }
+    #added this code to make the special attack based on the fish trait and have a random damage range based on the trait
+    def __init__(self, fish):
+        self.name = "Basic Special"
+        self.damage = fish.attack * 2
+        self.accuracy = 75
+        if fish.traits in self.TRAIT_ATTACKS:
+            self.name, low, high, self.accuracy = self.TRAIT_ATTACKS[fish.traits]
+            self.damage = fish.attack + randint(low, high)
+
 
 class Item:
     def __init__(self, name, effect):
@@ -719,20 +714,17 @@ class Battle:
         #checking if the player has fainted and if they have another fish to swap to, if not then the player loses
         elif self.player.health <= 0:
             self.player.health = 0
-            self.battle_over = True
             print(self.player.name, "has fainted!")
-
-            # Check if another fish is available
             available = [
                 fish for fish in self.fish_collection
-                if fish.health > 0 and fish != self.player
+                #changed the code to check if the fish is not the player and if the fish has health greater than 0 so that then the player can swap to that fish
+                if fish.health > 0 and fish is not self.player
             ]
-
             if available:
-                #choosing anotehr fish to swap to if the player has another fish
                 print("Choose another fish!")
             else:
-                #lost the game if the player has no more fish to swap to
+                #if there are no available fish to swap to, then the player loses
+                self.battle_over = True
                 print("YOU LOST!")
 
         return self.battle_over
@@ -796,16 +788,21 @@ class Battle:
         if self.player.traits == "One shot":
             damage = 1000000
             print("ONE SHOT!")
-
+#added the else statement to make the special attack based on the fish trait and have a random damage range based on the trait
         else:
-            # Regular special attack damage
-            damage = int(self.player.attack * 3)
+            special = Special_Attack(self.player)
+            print("Special move:", special.name)
+            damage = special.damage
+            if randint(1, 100) > special.accuracy:
+                print("The special attack missed!")
+                damage = 0
 
         self.enemy.health -= damage
 
         print("Special damage:", damage)
         print("Enemy health:", max(0, self.enemy.health))
-
+#added the next turn and check battle to make sure the player can use the special attack every 3 turns
+        self.next_turn()
         self.check_battle()
 
         if not self.battle_over:
@@ -956,7 +953,8 @@ class Mob(Sprite):
         self.dir = "none"
         self.last_update = 0
         self.current_frame = 0
-        self.hit_rect = MOB_HIT_RECT
+        #changed the hit rect to be smaller than the mob so that it can move around the player and not get stuck on the player
+        self.hit_rect = MOB_HIT_RECT.copy()
         #debugging to see for mob and if it spawns or not
         print("mob initialized")
         print(self.rect.x)
