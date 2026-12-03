@@ -38,7 +38,7 @@ from utils import *
 
 # DESIGN GOALS
 # 1. Goals: Collect rare fish, level them up, and evolve them.
-# 2. Rules: Fish can only be caught when their health is below 10%.
+# 2. Rules: Fish can only be caught when their health is below 20%.
 # 3. Feedback: Display messages when catching fish, winning battles,
 #    buying items, and selling fish.
 # 4. Freedom: Allow players to explore, choose which fish to keep,
@@ -61,6 +61,13 @@ class Game:
         self.shop_open = False
         self.shop_message = ""
         self.show_fish = False
+        self.inventory_open = False
+        self.inventory_scroll = 0
+        self.battle = None
+        self.battle_mob = None
+        self.battle_message = ""
+        self.battle_message_until = 0
+        self.battle_swap_open = False
 
     # adding the images and audio
     def load_data(self, map):
@@ -232,6 +239,9 @@ class Game:
                                       "evolution_stage", "evolutions", "crit_chance"):
                         if attribute in item:
                             setattr(fish, attribute, item[attribute])
+                    # Reload the correct sprite after restoring the saved fish name.
+                    fish.sprite_name = fish.SPRITE_NAMES.get(fish.name, "salmon")
+                    fish.image = fish.load_sprite()
                     self.fish_collection.append(fish)
 
             if not self.nets:
@@ -388,6 +398,207 @@ class Game:
 
         # Save immediately after a purchase or sale.
         self.save_game()
+#battle functions to make it so that the player can battle a mob when fishing
+#gpt helped a ton with battle code as I did not know how to make it work properly, but majority of code was self made just needed help on the names for variables and such
+    def start_battle(self, mob):
+        #goes anc checks if the player has any fish to battle with and if the player is already in a battle
+        if self.battle is not None or not self.fish_collection:
+            return
+        available = [fish for fish in self.fish_collection if fish.health > 0]
+        if not available:
+            #if the player has no fish to battle with, the player is returned to their spawn point and a message is displayed
+            self.battle_message = "All your fish have fainted. Visit a clinic to recover."
+            self.battle_message_until = pg.time.get_ticks() + 3500
+            return
+        #if the player has fish to battle with, a new battle is started with the first available fish and a new enemy fish is created
+        enemy = Fish()
+        self.battle = Battle(available[0], enemy, self.fish_collection, self.get_net())
+        self.battle_mob = mob
+        self.battle_message = mob.name if hasattr(mob, "name") else "A wild fish appeared!"
+        self.battle_swap_open = False
+    #checks if the battle is over and handles the outcome, including awarding XP to surviving fish, displaying messages, and saving the game state
+    def finish_battle_if_needed(self):
+        if self.battle is None:
+            return
+        battle = self.battle
+        #if the enemy health is zero or the battle is over and the enemy is in the players fish collection, it awards XP to surviving fish, displays a victory message, and saves the game state
+        if battle.enemy.health <= 0 or (battle.battle_over and battle.enemy in self.fish_collection):
+            battle.enemy.health = max(0, battle.enemy.health)
+            for fish in self.fish_collection:
+                if fish.health > 0:
+                    fish.gain_xp(50)
+            self.battle_message = "Victory! Your fish gained 50 XP."
+            self.battle_message_until = pg.time.get_ticks() + 3500
+            #checks if the battle mob exists and removes it from the game
+            if self.battle_mob:
+                self.battle_mob.kill()
+            self.battle = None
+            self.battle_mob = None
+            self.save_game()
+            return
+        # if the player health is zero, it checks if there are any surviving fish in the player's collection.
+        living = [fish for fish in self.fish_collection if fish.health > 0]
+        #checks if there are any surviving fish in the player's collection.
+        if battle.player.health <= 0:
+            if living:
+                battle.player = living[0]
+                #goes and resets the player's attacks to the new fish's attacks and sets swap_used to False, allowing the player to continue battling with a new fish.
+                battle.player_attacks = [Attack_1(battle.player), Attack_2(battle.player), Attack_3(battle.player)]
+                battle.swap_used = False
+                self.battle_message = "Your fish fainted. " + living[0].name + " was sent out."
+                battle.enemy_turn()
+            #checks if there are no surviving fish in the team
+            else:
+                self.battle_message = "Your team has fainted. You were returned to your starting point."
+                self.battle_message_until = pg.time.get_ticks() + 3500
+                self.player.pos = self.player.spawn_pos.copy()
+                self.player.hit_rect.center = self.player.pos
+                self.player.rect.center = self.player.hit_rect.center
+                self.battle = None
+                self.battle_mob = None
+                self.save_game()
+                return
+        #checks if battle is over.
+        if battle.battle_over:
+            self.battle_message = "Battle ended. Press ENTER to continue."
+    #handles the player input during the battle
+    def handle_battle_key(self, key):
+        #checks if the battle is none, if it is does nothing
+        if self.battle is None:
+            return
+        battle = self.battle
+        #checks to see if the battle is over, if it is, it calls finish_battle_if_needed and returns
+        if battle.battle_over:
+            self.finish_battle_if_needed()
+            return
+        #checks to see if the battle swap menu is open, if it is, it checks for the escape or tab key to close the menu
+        if self.battle_swap_open:
+            if key == pg.K_ESCAPE or key == pg.K_TAB:
+                self.battle_swap_open = False
+                return
+            #checks to see if the key pressed is between 1 and 9, if it is, it calculates the index of the fish to switch to based on the key pressed and checks if the index is valid. If it is, it switches to that fish
+            if pg.K_1 <= key <= pg.K_9:
+                index = key - pg.K_1
+                living = [fish for fish in self.fish_collection if fish.health > 0 and fish is not battle.player]
+                if index < len(living):
+                    target = living[index]
+                    battle.player = target
+                    battle.player_attacks = [Attack_1(target), Attack_2(target), Attack_3(target)]
+                    battle.swap_used = True
+                    battle.next_turn()
+                    battle.enemy_turn()
+                    self.battle_message = "Switched to " + target.name
+                    self.finish_battle_if_needed()
+            return
+        #the nine keys correspond to the three attacks, the special attack, using a potion, and attempting to catch the enemy fish. The tab key opens the battle swap menu.
+        if key == pg.K_1:
+            battle.attack(1)
+            self.battle_message = "You used " + battle.player_attacks[0].name
+        elif key == pg.K_2:
+            battle.attack(2)
+            self.battle_message = "You used " + battle.player_attacks[1].name
+        elif key == pg.K_3:
+            battle.attack(3)
+            self.battle_message = "You used " + battle.player_attacks[2].name
+        elif key == pg.K_4:
+            if battle.special_ready:
+                battle.special_attack()
+                self.battle_message = "Special attack used!"
+            else:
+                self.battle_message = "Your special attack is not ready yet."
+        elif key == pg.K_5:
+            before = battle.potions
+            battle.use_item()
+            self.battle_message = "Potion used." if battle.potions < before else "No potion used."
+        elif key == pg.K_6:
+            before = len(self.fish_collection)
+            battle.catch_fish()
+            self.battle_message = "Fish caught!" if len(self.fish_collection) > before else "Catch attempt finished."
+        elif key == pg.K_TAB:
+            self.battle_swap_open = True
+            return
+        self.finish_battle_if_needed()
+        self.save_game()
+    #drawing the fish from the fish collection to the screen
+    #got code from gpt since I was having trouble with the code and it was not working properly
+    def draw_fish_icon(self, fish, x, y, size=(92, 58)):
+        self.screen.blit(fish.get_sprite(size), (x, y))
+    #showing the inventory of the player and all of the fish in the inventory
+    #got majority from gpt since I had no clue how to make inventory work
+    def draw_inventory(self):
+        overlay = pg.Surface((WIDTH, HEIGHT), pg.SRCALPHA)
+        overlay.fill((0, 0, 0, 215))
+        self.screen.blit(overlay, (0, 0))
+        #could do draw text by myself
+        self.draw_text("FISH COLLECTION", 32, WHITE, 28, 20)
+        self.draw_text("TAB: Close   |   Keep at least one fish", 18, YELLOW, 30, 62)
+        self.draw_text("Coins: " + str(self.player.coins) + "    Nets: " + str(len(self.nets)), 18, WHITE, 30, 90)
+        columns = 3
+        cell_w = max(150, (WIDTH - 60) // columns)
+        cell_h = 112
+        visible_rows = max(1, (HEIGHT - 145) // cell_h)
+        start = self.inventory_scroll * columns
+        #needed help for this
+        for i, fish in enumerate(self.fish_collection[start:start + visible_rows * columns]):
+            index = start + i
+            col = i % columns
+            row = i // columns
+            x = 28 + col * cell_w
+            y = 125 + row * cell_h
+        #did most of this code myself, but got help from gpt to make it look better and more organized
+            pg.draw.rect(self.screen, (35, 42, 55), (x, y, cell_w - 12, cell_h - 8), border_radius=8)
+            self.draw_fish_icon(fish, x + 5, y + 20, (92, 62))
+            self.draw_text(str(index + 1) + ". " + fish.name, 17, WHITE, x + 98, y + 12)
+            self.draw_text(fish.rarity.title() + "  Lv." + str(fish.level), 14, YELLOW, x + 98, y + 37)
+            self.draw_text("HP " + str(max(0, fish.health)) + "/" + str(fish.max_health), 14, WHITE, x + 98, y + 59)
+            self.draw_text("ATK " + str(fish.attack) + "  " + fish.traits, 12, WHITE, x + 98, y + 80)
+        self.draw_text("Use UP and DOWN to scroll", 15, WHITE, 30, HEIGHT - 28)
+    #drawing the battle screen and all of the information about the player and enemy fish
+    def draw_battle(self):
+        overlay = pg.Surface((WIDTH, HEIGHT), pg.SRCALPHA)
+        overlay.fill((7, 12, 24, 238))
+        self.screen.blit(overlay, (0, 0))
+        battle = self.battle
+        #did text myself, but got help from gpt to change size as it was little off
+        self.draw_text("WILD ENCOUNTER", 30, WHITE, 30, 20)
+        self.draw_text("Enemy", 20, YELLOW, WIDTH - 330, 82)
+        self.draw_fish_icon(battle.enemy, WIDTH - 310, 105, (230, 145))
+        self.draw_text(battle.enemy.name + "  " + battle.enemy.rarity.title(), 20, WHITE, WIDTH - 330, 255)
+        self.draw_text("HP " + str(max(0, battle.enemy.health)) + "/" + str(battle.enemy.max_health), 18, WHITE, WIDTH - 330, 285)
+        self.draw_text("Your fish", 20, YELLOW, 30, 82)
+        self.draw_fish_icon(battle.player, 35, 110, (230, 145))
+        self.draw_text(battle.player.name + "  Lv." + str(battle.player.level), 20, WHITE, 30, 255)
+        self.draw_text("HP " + str(max(0, battle.player.health)) + "/" + str(battle.player.max_health), 18, WHITE, 30, 285)
+        pg.draw.rect(self.screen, (65, 65, 75), (30, 320, 230, 14), border_radius=5)
+        ratio = max(0, battle.player.health) / max(1, battle.player.max_health)
+        pg.draw.rect(self.screen, (60, 205, 105), (30, 320, int(230 * ratio), 14), border_radius=5)
+        pg.draw.rect(self.screen, (65, 65, 75), (WIDTH - 330, 320, 230, 14), border_radius=5)
+        ratio = max(0, battle.enemy.health) / max(1, battle.enemy.max_health)
+        pg.draw.rect(self.screen, (205, 75, 75), (WIDTH - 330, 320, int(230 * ratio), 14), border_radius=5)
+        pg.draw.line(self.screen, (100, 110, 130), (25, 355), (WIDTH - 25, 355), 2)
+        #checks to see if the battle swap menu is open
+        if self.battle_swap_open:
+            self.draw_text("CHOOSE A FISH TO SWITCH TO", 22, YELLOW, 30, 375)
+            choices = [fish for fish in self.fish_collection if fish.health > 0 and fish is not battle.player]
+            for i, fish in enumerate(choices[:9]):
+                x = 30 + (i % 3) * 260
+                y = 415 + (i // 3) * 105
+                #goes and draws the fish icon, name, and health of the fish in the battle swap menu
+                self.draw_fish_icon(fish, x, y, (100, 68))
+                self.draw_text(str(i + 1) + ". " + fish.name, 16, WHITE, x + 105, y + 8)
+                self.draw_text("HP " + str(fish.health) + "/" + str(fish.max_health), 14, WHITE, x + 105, y + 32)
+            self.draw_text("TAB or ESC to go back", 16, WHITE, 30, HEIGHT - 35)
+        #checks to see if the battle is over and displays a message accordingly
+        elif battle.battle_over:
+            self.draw_text(self.battle_message or "Battle finished", 25, YELLOW, 30, 390)
+            self.draw_text("Press ENTER to continue", 18, WHITE, 30, 440)
+        #checks to see if the battle is not over and displays the player's turn and available actions
+        else:
+            self.draw_text("YOUR TURN", 22, YELLOW, 30, 375)
+            self.draw_text("1  " + battle.player_attacks[0].name + "     2  " + battle.player_attacks[1].name + "     3  " + battle.player_attacks[2].name, 17, WHITE, 30, 415)
+            self.draw_text("4  Special: " + ("READY" if battle.special_ready else "Charging"), 17, WHITE, 30, 450)
+            self.draw_text("5  Potion (" + str(battle.potions) + ")     6  Catch (enemy below 20% HP)     TAB  Switch fish", 17, WHITE, 30, 485)
+            self.draw_text(self.battle_message, 16, YELLOW, 30, HEIGHT - 40)
 
     def run(self):
         self.playing = True
@@ -400,9 +611,32 @@ class Game:
 
     #seeing if the user has quit the game or not as well as if the user has pressed the f key to fish and are near a lake
     def events(self):
+        #helps see if the user has quit the game or not as well as if the user has pressed the f key to fish and are near a lake
         for event in pg.event.get():
             if event.type == pg.KEYDOWN:
-                if self.shop_open:
+                if self.battle is not None:
+                    #checks if the battle is over and the user has pressed the enter key to finish the battle, otherwise it handles the battle key input
+                    if self.battle.battle_over and event.key == pg.K_RETURN:
+                        self.finish_battle_if_needed()
+                    else:
+                        self.handle_battle_key(event.key)
+
+                elif self.inventory_open:
+                    #checks if the user has pressed the tab or escape key to close the inventory
+                    if event.key == pg.K_TAB or event.key == pg.K_ESCAPE:
+                        self.inventory_open = False
+                    elif event.key == pg.K_DOWN:
+                        max_rows = max(1, (HEIGHT - 145) // 112)
+                        #needed chatgpt help to make it so that the player can scroll through the inventory and see all of the fish in the inventory
+                        self.inventory_scroll = min(max(0, (len(self.fish_collection) - 1) // 3 - max_rows + 1), self.inventory_scroll + 1)
+                    elif event.key == pg.K_UP:
+                        self.inventory_scroll = max(0, self.inventory_scroll - 1)
+                #makes it so that the player can open the inventory by pressing the tab key
+                elif event.key == pg.K_TAB:
+                    self.inventory_open = True
+                    self.inventory_scroll = 0
+
+                elif self.shop_open:
                     self.shop_events(event.key)
 
                 elif event.key == pg.K_e:
@@ -414,7 +648,10 @@ class Game:
 #added this code to make it so that the player can stop fishing by pressing the escape key and to make it so that the player can catch a fish by pressing the space key when the fishing state is
                 elif self.fishing_state is not None:
                     if event.key == pg.K_SPACE and self.fishing_state == "bite":
-                        self.catch_fishing_fish()
+                        # Hooking a fish starts a turn-based battle instead of catching it immediately.
+                        self.fishing_state = None
+                        self.fishing_message = ""
+                        self.start_battle(None)
                     elif event.key == pg.K_ESCAPE and self.fishing_state in ("waiting", "bite"):
                         self.fishing_state = None
                         self.fishing_message = "You stopped fishing."
@@ -446,6 +683,11 @@ class Game:
     #updating the screen and all of the sprites
     def update(self):
         self.all_sprites.update()
+        if self.battle is None and not self.inventory_open and not self.shop_open:
+            for mob in self.all_mobs:
+                if self.player.rect.colliderect(mob.rect):
+                    self.start_battle(mob)
+                    break
         #to make it so that the player can fish and catch a fish when the fishing state is "bite" and the player presses the space key
         self.update_fishing()
 
@@ -456,12 +698,19 @@ class Game:
         self.screen.fill(GRASS_GREEN)
         self.all_sprites.draw(self.screen)
 
+        # Inventory and battle overlays take priority over the world.
+        if self.inventory_open and self.battle is None:
+            self.draw_inventory()
+        #checks if the battle is not none and draws the battle screen
+        if self.battle is not None:
+            self.draw_battle()
+
         # drawing the merchant store over the game
-        if self.shop_open:
+        if self.shop_open and self.battle is None and not self.inventory_open:
             overlay = pg.Surface((WIDTH, HEIGHT), pg.SRCALPHA)
             overlay.fill((0, 0, 0, 190))
             self.screen.blit(overlay, (0, 0))
-
+            #made it so that the player can see the merchant store and all of the options available to them
             self.draw_text("MERCHANT STORE", 32, WHITE, 30, 25)
             self.draw_text("Coins: " + str(self.player.coins), 22, WHITE, 30, 75)
             self.draw_text("Nets owned: " + str(len(self.nets)), 18, WHITE, 400, 75)
@@ -470,20 +719,22 @@ class Game:
             self.draw_text("S: Buy Evolution Stone  |  15 coins", 20, WHITE, 30, 160)
             self.draw_text("V: View and sell fish", 20, WHITE, 30, 195)
             self.draw_text("E or ESC: Close store", 20, WHITE, 30, 230)
-
+            #checks if the player has pressed the v key to view and sell fish
             if self.show_fish:
                 self.draw_text("YOUR FISH", 22, WHITE, 30, 280)
                 for i, fish in enumerate(self.fish_collection[:9]):
+                    fish_y = 310 + i * 32
+                    self.draw_fish_icon(fish, 30, fish_y, (42, 27))
                     self.draw_text(
                         str(i + 1) + ": " + fish.name + " (" + fish.rarity + ")",
-                        18, WHITE, 30, 315 + i * 25
+                        18, WHITE, 82, fish_y + 3
                     )
                 self.draw_text("Press the fish number to sell it.", 18, WHITE, 400, 315)
 
             self.draw_text(self.shop_message, 18, YELLOW, 30, HEIGHT - 45)
 #added this code to make it so that the player can see the fishing messages and the first-fish roulette over the game
         # Display fishing messages and the first-fish roulette over the game.
-        if self.fishing_state is not None or self.fishing_message:
+        if (self.fishing_state is not None or self.fishing_message) and self.battle is None and not self.inventory_open:
             overlay = pg.Surface((WIDTH, HEIGHT), pg.SRCALPHA)
             overlay.fill((0, 0, 0, 150))
             self.screen.blit(overlay, (0, 0))
@@ -500,6 +751,18 @@ class Game:
                 self.draw_text(self.fishing_message, 24, WHITE, 30, HEIGHT - 90)
                 if self.fishing_state == "bite":
                     self.draw_text("PRESS SPACE!", 32, YELLOW, WIDTH // 2 - 110, HEIGHT // 2)
+        #checks if the battle is none and the battle message is not empty and the current time is less than the battle message until time
+        if self.battle is None and self.battle_message and pg.time.get_ticks() < self.battle_message_until:
+            panel = pg.Surface((WIDTH - 40, 42), pg.SRCALPHA)
+            panel.fill((0, 0, 0, 190))
+            self.screen.blit(panel, (20, HEIGHT - 55))
+            self.draw_text(self.battle_message, 18, YELLOW, 32, HEIGHT - 47)
+        #checks if the battle is none and the battle message is not empty and the current time is less than the battle message until time
+        if self.battle is None and self.battle_message and pg.time.get_ticks() < self.battle_message_until:
+            panel = pg.Surface((WIDTH - 40, 42), pg.SRCALPHA)
+            panel.fill((0, 0, 0, 190))
+            self.screen.blit(panel, (20, HEIGHT - 55))
+            self.draw_text(self.battle_message, 18, YELLOW, 32, HEIGHT - 47)
 
         pg.display.flip()
 
@@ -515,5 +778,6 @@ while g.running:
 # Original game engine: Class repository.
 # Pygame documentation: https://www.pygame.org/docs/
 # Python documentation: https://docs.python.org/3/
-# AI assistance: OpenAI ChatGPT, used for debugging,
+# AI assistance: OpenAI ChatGPT and CSai50, used for debugging,
 # programming assistance, and development suggestions.
+

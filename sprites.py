@@ -78,8 +78,8 @@ class Player(Sprite):
     def get_keys(self):
         self.dir = "none"
         keys = pg.key.get_pressed()
-
-        if self.game.shop_open:
+        #checks if the shop, fishing, inventory, or battle is open and if so then the player cannot move
+        if self.game.shop_open or self.game.fishing_state is not None or self.game.inventory_open or self.game.battle is not None:
             self.acc = vec(0, 0)
             self.vel = vec(0, 0)
             return
@@ -338,7 +338,16 @@ class house(Sprite):
 
 #added fish class which is the main part of the game and made it have special effects from random and chances from 1-100
 class Fish:
-    def __init__(self):
+    #made it into a library of fish and their sprites to make it easier to add new fish and their sprites
+    SPRITE_NAMES = {
+        "Salmon": "salmon", "Trout": "trout", "Bass": "bass", "Catfish": "catfish", "Pike": "pike",
+        "Rainbow Trout": "rainbow_trout", "Walleye": "walleye", "Perch": "perch", "Bluegill": "bluegill", "Crappie": "crappie",
+        "Sturgeon": "sturgeon", "Muskellunge": "muskellunge", "Jellyfish": "jellyfish", "Eel": "eel", "Swordfish": "swordfish",
+        "Golden Trout": "golden_trout", "Fish with gun": "fish_with_gun", "Shark": "shark", "Whale": "whale", "Kraken": "kraken",
+        "Mermaid": "mermaid", "Sea Serpent": "sea_serpent", "Alien": "alien", "Godzilla": "godzilla", "Fisherman": "fisherman"
+    }
+
+    def __init__(self, random_traits=True):
         #determining the rarity of the fish based on a random number between 1 and 100
         number = randint(1, 1000)
         type = randint(1, 5)
@@ -446,21 +455,83 @@ class Fish:
 
 
         #got this code from chatgpt to make the attack of the fish have a random variation of -20% to +20% of the base attack
-        variation = randint(-20, 20)
+        if random_traits:
+            variation = randint(-20, 20)
+        else:
+            # The first fish from the roulette has no random stat bonus.
+            variation = 0
         self.attack = int(base_attack * (1 + variation / 100))
 
         effects = ["glowing", "poisonous", "electric", "frozen", "fiery", "radioactive", "mutated", "invisible", "ugly", "mogging", "agressive", "weird", "strong"]
 
-        special = randint(1, 1000)
+        if random_traits:
+            special = randint(1, 1000)
 
-        if special <= 100:
-            self.traits = effects[randint(0, len(effects) - 1)]
-        elif special == 1000:
-            self.traits = "One shot"
+            if special <= 100:
+                self.traits = effects[randint(0, len(effects) - 1)]
+            elif special == 1000:
+                self.traits = "One shot"
+            else:
+                self.traits = "none"
         else:
+            # The roulette fish has no special trait.
             self.traits = "none"
-
+#added crit chance to the fish, which is a 1% chance to do double damage
         self.crit_chance = 1
+        self.sprite_name = self.SPRITE_NAMES.get(self.name, "salmon")
+        self.image = self.load_sprite()
+#added the load_sprite function to load the sprite of the fish based on its name and if it does not exist then it will create a default sprite
+    # Each rectangle points to one creature on images/fish.png.
+    # The coordinates follow the actual transparent sprite sheet, not equal-sized grid cells.
+    SPRITE_RECTS = {
+        "salmon": (28, 44, 265, 110),
+        "trout": (337, 37, 234, 123),
+        "bass": (624, 34, 249, 140),
+        "catfish": (939, 40, 254, 137),
+        "pike": (1238, 32, 275, 121),
+        "rainbow_trout": (31, 209, 263, 133),
+        "walleye": (333, 211, 254, 129),
+        "perch": (637, 207, 243, 138),
+        "bluegill": (958, 202, 225, 155),
+        "crappie": (1266, 206, 237, 138),
+        "sturgeon": (24, 419, 284, 85),
+        "muskellunge": (333, 419, 277, 92),
+        "jellyfish": (696, 389, 152, 163),
+        "eel": (945, 402, 238, 134),
+        "swordfish": (1235, 396, 275, 127),
+        "mermaid": (39, 555, 168, 197),
+        "sea_serpent": (334, 561, 244, 214),
+        "alien": (677, 578, 150, 190),
+        "godzilla": (975, 563, 231, 205),
+        "fisherman": (1319, 569, 184, 183),
+        "golden_trout": (19, 836, 265, 129),
+        "fish_with_gun": (326, 827, 251, 128),
+        "shark": (616, 811, 264, 168),
+        "whale": (916, 836, 290, 143),
+        "kraken": (1225, 779, 296, 225)
+    }
+
+    def load_sprite(self, size=(112, 72)):
+        """Crop this fish's sprite directly from the shared fish.png sprite sheet."""
+        sheet_path = path.join(path.dirname(__file__), "images", "fish.png")
+        try:
+            sheet = pg.image.load(sheet_path).convert_alpha()
+            sprite_rect = self.SPRITE_RECTS.get(self.sprite_name)
+            if sprite_rect is None:
+                raise ValueError("No sprite rectangle for " + self.sprite_name)
+
+            image = sheet.subsurface(sprite_rect).copy()
+            return pg.transform.smoothscale(image, size)
+        except (FileNotFoundError, pg.error, ValueError) as error:
+            print("Could not load sprite for", self.name, ":", error)
+            fallback = pg.Surface(size, pg.SRCALPHA)
+            pg.draw.ellipse(fallback, (90, 170, 210), (8, 18, size[0] - 16, size[1] - 28))
+            pg.draw.polygon(fallback, (90, 170, 210), [(size[0]-18, size[1]//2), (size[0]-2, 12), (size[0]-2, size[1]-12)])
+            pg.draw.circle(fallback, (10, 10, 10), (size[0]//4, size[1]//2 - 3), 3)
+            return fallback
+
+    def get_sprite(self, size=(112, 72)):
+        return pg.transform.smoothscale(self.image, size)
 
     def deal_damage(self):
         damage = self.attack
@@ -890,7 +961,7 @@ class Battle:
             catch_chance -= 30
 
         # the fish must be below 10 percent health before it can be caught
-        if self.enemy.health < self.enemy.max_health * 0.1:
+        if self.enemy.health < self.enemy.max_health * 0.2:
 
             # using one net only when the fish is weak enough to catch
             if not self.net.use():
@@ -1001,8 +1072,10 @@ class Mob(Sprite):
             self.vel.y = -self.speed
         else:
             self.vel.y = 0
-
+    #added the update method to make the mob chase the player and animate the mob
     def update(self):
+        if self.game.battle is not None:
+            return
         self.animate()
 
         self.chase(self.game.player)
