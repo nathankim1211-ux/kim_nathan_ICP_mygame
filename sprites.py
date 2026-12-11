@@ -448,10 +448,14 @@ class Fish:
         self.level = 1
         self.xp = 0
         self.xp_to_next_level = 100
+        # New fish have a level cap of 100. Older saved fish can be grandfathered in.
+        self.level_cap = 100
 
         # evolution information
         self.evolution_stage = 0
         self.evolutions = []
+        # Permanent percentage bonus earned when evolving with an Evolution Stone.
+        self.evolution_bonus_percent = 0
 
 
         #got this code from chatgpt to make the attack of the fish have a random variation of -20% to +20% of the base attack
@@ -484,44 +488,50 @@ class Fish:
     # Each rectangle points to one creature on images/fish.png.
     # The coordinates follow the actual transparent sprite sheet, not equal-sized grid cells.
     SPRITE_RECTS = {
-        "salmon": (28, 44, 265, 110),
-        "trout": (337, 37, 234, 123),
-        "bass": (624, 34, 249, 140),
-        "catfish": (939, 40, 254, 137),
-        "pike": (1238, 32, 275, 121),
-        "rainbow_trout": (31, 209, 263, 133),
-        "walleye": (333, 211, 254, 129),
-        "perch": (637, 207, 243, 138),
-        "bluegill": (958, 202, 225, 155),
-        "crappie": (1266, 206, 237, 138),
-        "sturgeon": (24, 419, 284, 85),
-        "muskellunge": (333, 419, 277, 92),
-        "jellyfish": (696, 389, 152, 163),
-        "eel": (945, 402, 238, 134),
-        "swordfish": (1235, 396, 275, 127),
-        "mermaid": (39, 555, 168, 197),
-        "sea_serpent": (334, 561, 244, 214),
-        "alien": (677, 578, 150, 190),
-        "godzilla": (975, 563, 231, 205),
-        "fisherman": (1319, 569, 184, 183),
-        "golden_trout": (19, 836, 265, 129),
-        "fish_with_gun": (326, 827, 251, 128),
-        "shark": (616, 811, 264, 168),
-        "whale": (916, 836, 290, 143),
-        "kraken": (1225, 779, 296, 225)
+        "salmon": (0, 0, 300, 240),
+        "trout": (300, 0, 300, 240),
+        "bass": (600, 0, 300, 240),
+        "catfish": (900, 0, 300, 240),
+        "pike": (1200, 0, 300, 240),
+        "rainbow_trout": (0, 240, 300, 240),
+        "walleye": (300, 240, 300, 240),
+        "perch": (600, 240, 300, 240),
+        "bluegill": (900, 240, 300, 240),
+        "crappie": (1200, 240, 300, 240),
+        "sturgeon": (0, 480, 300, 240),
+        "muskellunge": (300, 480, 300, 240),
+        "jellyfish": (600, 480, 300, 240),
+        "eel": (900, 480, 300, 240),
+        "swordfish": (1200, 480, 300, 240),
+        "mermaid": (0, 720, 300, 240),
+        "sea_serpent": (300, 720, 300, 240),
+        "alien": (600, 720, 300, 240),
+        "godzilla": (900, 720, 300, 240),
+        "fisherman": (1200, 720, 300, 240),
+        "golden_trout": (0, 960, 300, 240),
+        "fish_with_gun": (300, 960, 300, 240),
+        "shark": (600, 960, 300, 240),
+        "whale": (900, 960, 300, 240),
+        "kraken": (1200, 960, 300, 240),
     }
 
     def load_sprite(self, size=(112, 72)):
-        """Crop this fish's sprite directly from the shared fish.png sprite sheet."""
-        sheet_path = path.join(path.dirname(__file__), "images", "fish.png")
+        """Load this fish from the single combined base and evolution spritesheet."""
+        sheet_path = path.join(path.dirname(__file__), "images", "aquatic_spritesheet.png")
         try:
             sheet = pg.image.load(sheet_path).convert_alpha()
             sprite_rect = self.SPRITE_RECTS.get(self.sprite_name)
             if sprite_rect is None:
                 raise ValueError("No sprite rectangle for " + self.sprite_name)
-
-            image = sheet.subsurface(sprite_rect).copy()
-            return pg.transform.smoothscale(image, size)
+            x, y, w, h = sprite_rect
+            if getattr(self, "evolution_stage", 0) > 0:
+                y += 5 * 240
+            image = sheet.subsurface((x, y, w, h)).copy()
+            # Remove transparent padding by cropping to the visible pixels.
+            visible = image.get_bounding_rect()
+            if visible.width and visible.height:
+                image = image.subsurface(visible).copy()
+            return pg.transform.scale(image, size)
         except (FileNotFoundError, pg.error, ValueError) as error:
             print("Could not load sprite for", self.name, ":", error)
             fallback = pg.Surface(size, pg.SRCALPHA)
@@ -531,21 +541,25 @@ class Fish:
             return fallback
 
     def get_sprite(self, size=(112, 72)):
-        return pg.transform.smoothscale(self.image, size)
+        return pg.transform.scale(self.image, size)
 
     def deal_damage(self):
         damage = self.attack
 
-        if randint(1, 100) == self.crit_chance:
+        if randint(1, 100) <= self.crit_chance:
             damage = int(damage * 1.5)
             print("CRITICAL HIT!")
 
         return damage
     # giving the fish experience and leveling it up
     def gain_xp(self, amount):
+        # Fish that have reached their cap cannot gain more experience.
+        if self.level_cap is not None and self.level >= self.level_cap:
+            return
+
         self.xp += amount
 
-        while self.xp >= self.xp_to_next_level:
+        while self.xp >= self.xp_to_next_level and (self.level_cap is None or self.level < self.level_cap):
             self.xp -= self.xp_to_next_level
             self.level += 1
 
@@ -558,6 +572,10 @@ class Fish:
             self.xp_to_next_level = int(self.xp_to_next_level * 1.25)
 
             print(self.name, "reached level", self.level, "!")
+
+        # Do not keep leftover XP once a capped fish reaches level 100.
+        if self.level_cap is not None and self.level >= self.level_cap:
+            self.xp = 0
 
 #added the attacks for the fish
 #I had to individually make each one and it took a while
@@ -716,6 +734,18 @@ class Item:
 
 # creating a net that can be used to catch fish
 # basically the pokeball in pokemmon
+class Medic:
+    """Restores every fish in the player's collection to its maximum health."""
+    def heal_all(self, fish_collection):
+        healed_count = 0
+        for fish in fish_collection:
+            # Assign unconditionally so fish with unusual or outdated health
+            # values are normalized to their own maximum health as well.
+            fish.health = fish.max_health
+            healed_count += 1
+        return healed_count
+
+
 class Net:
     def __init__(self, name="Basic Net", uses=10):
         self.name = name
@@ -734,7 +764,7 @@ class Net:
 #another class to add a battle, basically a pokemon style battle system where the player can attack, special attack, use item, swap fish, and enemy turn
 #got majority of code from ChatGPT and then modified it as well as used a bunch of code I got myself
 class Battle:
-    def __init__(self, player, enemy, fish_collection=None, net=None):
+    def __init__(self, player, enemy, fish_collection=None, net=None, potions=0):
         # the two main entities for the battle
         self.player = player
         self.enemy = enemy
@@ -761,8 +791,8 @@ class Battle:
             Attack_3(enemy)
         ]
 
-        # Items
-        self.potions = 3
+        # Potions purchased from the merchant are carried into battle.
+        self.potions = potions
 
         # using a net bought from the merchant when one is provided
         self.net = net if net else Net()
@@ -807,10 +837,14 @@ class Battle:
             print("The attack missed!")
             return 0
 
-        damage = attack.damage
+        # Increase regular attack damage by 2 for every level above level 1.
+        # This matches the +2 attack stat gained whenever a fish levels up.
+        damage = attack.damage + ((attacker.level - 1) * 2)
+        evolution_bonus = getattr(attacker, "evolution_bonus_percent", 0)
+        damage = int(damage * (1 + evolution_bonus / 100))
 
         # Critical hit
-        if randint(1, 100) == attacker.crit_chance:
+        if randint(1, 100) <= attacker.crit_chance:
             damage = int(damage * 1.5)
             print("CRITICAL HIT!")
 
@@ -948,6 +982,9 @@ class Battle:
 
         catch_chance = 50  # Base catch chance
 
+        # Evolution bonuses improve the active fish's chance to catch opponents.
+        catch_chance += getattr(self.player, "evolution_bonus_percent", 0)
+
         # Modify catch chance based on enemy rarity
         if self.enemy.rarity == "common":
             catch_chance += 20
@@ -967,6 +1004,7 @@ class Battle:
             if not self.net.use():
                 return
 
+            catch_chance = min(95, max(1, catch_chance))
             if randint(1, 100) <= catch_chance:
                 print("You caught the", self.enemy.name + "!")
                 self.fish_collection.append(self.enemy)

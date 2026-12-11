@@ -61,6 +61,8 @@ class Game:
         self.shop_open = False
         self.shop_message = ""
         self.show_fish = False
+        self.show_evolution = False
+        self.evolution_scroll = 0
         self.inventory_open = False
         self.inventory_scroll = 0
         self.battle = None
@@ -68,6 +70,8 @@ class Game:
         self.battle_message = ""
         self.battle_message_until = 0
         self.battle_swap_open = False
+        self.potion_inventory = 0
+        self.medic = Medic()
 
     # adding the images and audio
     def load_data(self, map):
@@ -182,6 +186,7 @@ class Game:
             "player_x": self.player.pos.x,
             "player_y": self.player.pos.y,
             "evolution_stones": self.evolution_stones,
+            "potions": self.potion_inventory,
             "nets": [{"name": net.name, "uses": net.uses} for net in self.nets],
             "fish": []
         }
@@ -198,9 +203,11 @@ class Game:
                 "level": fish.level,
                 "xp": fish.xp,
                 "xp_to_next_level": fish.xp_to_next_level,
+                "level_cap": fish.level_cap,
                 "evolution_stage": fish.evolution_stage,
                 "evolutions": fish.evolutions,
-                "crit_chance": fish.crit_chance
+                "crit_chance": fish.crit_chance,
+                "evolution_bonus_percent": getattr(fish, "evolution_bonus_percent", 0)
             })
 
         try:
@@ -226,6 +233,7 @@ class Game:
                 self.player.hit_rect.center = (self.player.pos.x, self.player.pos.y)
                 self.player.rect.center = self.player.hit_rect.center
             self.evolution_stones = save_data.get("evolution_stones", 0)
+            self.potion_inventory = save_data.get("potions", 0)
             self.nets = [Net(item.get("name", "Basic Net"), item.get("uses", 10))
                          for item in save_data.get("nets", [])]
 
@@ -236,9 +244,15 @@ class Game:
                     fish = Fish()
                     for attribute in ("name", "rarity", "weight", "health", "max_health",
                                       "attack", "traits", "level", "xp", "xp_to_next_level",
-                                      "evolution_stage", "evolutions", "crit_chance"):
+                                      "evolution_stage", "evolutions", "crit_chance",
+                                      "evolution_bonus_percent"):
                         if attribute in item:
                             setattr(fish, attribute, item[attribute])
+
+                    # Existing save files have no level_cap field, so their fish stay grandfathered in.
+                    # New fish save level_cap=100 and keep that cap after loading.
+                    fish.level_cap = item.get("level_cap", None)
+
                     # Reload the correct sprite after restoring the saved fish name.
                     fish.sprite_name = fish.SPRITE_NAMES.get(fish.name, "salmon")
                     fish.image = fish.load_sprite()
@@ -351,8 +365,65 @@ class Game:
     # opening the merchant store and handling purchases and sales
     def shop_events(self, key):
         if key == pg.K_ESCAPE or key == pg.K_e:
-            self.shop_open = False
+            if self.show_evolution:
+                self.show_evolution = False
+                self.shop_message = "Returned to the merchant store."
+            else:
+                self.shop_open = False
+                self.show_fish = False
+            return
+
+        # Evolution Chamber controls take priority over normal merchant controls.
+        if self.show_evolution:
+            if key == pg.K_UP:
+                self.evolution_scroll = max(0, self.evolution_scroll - 1)
+                return
+            if key == pg.K_DOWN:
+                max_page = max(0, (len(self.fish_collection) - 1) // 9)
+                self.evolution_scroll = min(max_page, self.evolution_scroll + 1)
+                return
+            if pg.K_1 <= key <= pg.K_9:
+                fish_index = self.evolution_scroll * 9 + (key - pg.K_1)
+                if fish_index >= len(self.fish_collection):
+                    self.shop_message = "There is no fish in that slot."
+                    return
+
+                fish = self.fish_collection[fish_index]
+                if fish.evolution_stage > 0:
+                    self.shop_message = fish.name + " has already evolved."
+                elif fish.level < 20:
+                    self.shop_message = fish.name + " must reach level 20 first."
+                elif self.evolution_stones < 1:
+                    self.shop_message = "You need an Evolution Stone. Buy one for 15 coins."
+                else:
+                    earned_bonus = max(0, (fish.level - 20) // 10)
+                    fish.evolution_bonus_percent = getattr(fish, "evolution_bonus_percent", 0) + earned_bonus
+                    multiplier = 1 + earned_bonus / 100
+                    fish.attack = max(1, round(fish.attack * multiplier))
+                    fish.max_health = max(1, round(fish.max_health * multiplier))
+                    fish.health = fish.max_health
+                    fish.crit_chance = min(100, fish.crit_chance + earned_bonus)
+                    fish.evolution_stage = 1
+                    fish.evolutions = list(getattr(fish, "evolutions", [])) + ["Evolved"]
+                    fish.level = 1
+                    fish.xp = 0
+                    fish.xp_to_next_level = 100
+                    self.evolution_stones -= 1
+                    fish.image = fish.load_sprite()
+                    self.shop_message = (
+                        fish.name + " evolved! Level reset to 1. Permanent bonus: "
+                        + str(earned_bonus) + "%. Total evolution bonus: "
+                        + str(fish.evolution_bonus_percent) + "%"
+                    )
+                    self.save_game()
+                return
+            return
+
+        if key == pg.K_o:
+            self.show_evolution = True
             self.show_fish = False
+            self.evolution_scroll = 0
+            self.shop_message = "Choose a fish to evolve. It must be level 20 or higher."
             return
 
         if key == pg.K_n:
@@ -362,6 +433,43 @@ class Game:
                 self.shop_message = "Bought a Basic Net for 5 coins."
             else:
                 self.shop_message = "You need 5 coins to buy a net."
+
+        elif key == pg.K_c:
+            if self.player.coins >= 10:
+                self.player.coins -= 10
+                fish = Fish(random_traits=False)
+                common_names = ["Salmon", "Trout", "Bass", "Catfish", "Pike"]
+                fish.name = common_names[randint(0, len(common_names) - 1)]
+                fish.rarity = "common"
+                fish.attack = 10
+                fish.health = 100
+                fish.max_health = 100
+                fish.traits = "none"
+                fish.sprite_name = fish.SPRITE_NAMES.get(fish.name, "salmon")
+                fish.image = fish.load_sprite()
+                self.fish_collection.append(fish)
+                self.shop_message = "Bought a common " + fish.name + " for 10 coins."
+            else:
+                self.shop_message = "You need 10 coins to buy a common fish."
+
+        elif key == pg.K_m:
+            if not self.fish_collection:
+                self.shop_message = "You have no fish to heal."
+            elif self.player.coins >= 1:
+                self.player.coins -= 1
+                healed_count = self.medic.heal_all(self.fish_collection)
+                self.save_game()
+                self.shop_message = "Medic restored all " + str(healed_count) + " fish to full health for 1 coin."
+            else:
+                self.shop_message = "You need 1 coin to use the Medic."
+
+        elif key == pg.K_p:
+            if self.player.coins >= 10:
+                self.player.coins -= 10
+                self.potion_inventory += 1
+                self.shop_message = "Bought a Potion for 10 coins."
+            else:
+                self.shop_message = "You need 10 coins to buy a potion."
 
         elif key == pg.K_s:
             if self.player.coins >= 15:
@@ -389,15 +497,17 @@ class Game:
                         "legendary": 50,
                         "impossible": 100
                     }
-                    price = sell_prices.get(fish.rarity, 5)
+                    base_price = sell_prices.get(fish.rarity, 5)
+                    fish_level = max(1, getattr(fish, "level", 1))
+                    price = round(base_price * (1.05 ** (fish_level - 1)))
                     self.player.coins += price
                     self.fish_collection.pop(fish_number)
-                    self.shop_message = "Sold " + fish.name + " for " + str(price) + " coins."
+                    self.shop_message = "Sold " + fish.name + " (Level " + str(fish_level) + ") for " + str(price) + " coins."
             else:
                 self.shop_message = "There is no fish with that number."
 
-        # Save immediately after a purchase or sale.
         self.save_game()
+
 #battle functions to make it so that the player can battle a mob when fishing
 #gpt helped a ton with battle code as I did not know how to make it work properly, but majority of code was self made just needed help on the names for variables and such
     def start_battle(self, mob):
@@ -412,7 +522,7 @@ class Game:
             return
         #if the player has fish to battle with, a new battle is started with the first available fish and a new enemy fish is created
         enemy = Fish()
-        self.battle = Battle(available[0], enemy, self.fish_collection, self.get_net())
+        self.battle = Battle(available[0], enemy, self.fish_collection, self.get_net(), self.potion_inventory)
         self.battle_mob = mob
         self.battle_message = mob.name if hasattr(mob, "name") else "A wild fish appeared!"
         self.battle_swap_open = False
@@ -485,10 +595,9 @@ class Game:
                     battle.player = target
                     battle.player_attacks = [Attack_1(target), Attack_2(target), Attack_3(target)]
                     battle.swap_used = True
-                    battle.next_turn()
-                    battle.enemy_turn()
+                    # Switching fish is a selection action, so it does not
+                    # consume a turn or allow the enemy to attack immediately.
                     self.battle_message = "Switched to " + target.name
-                    self.finish_battle_if_needed()
             return
         #the nine keys correspond to the three attacks, the special attack, using a potion, and attempting to catch the enemy fish. The tab key opens the battle swap menu.
         if key == pg.K_1:
@@ -509,6 +618,8 @@ class Game:
         elif key == pg.K_5:
             before = battle.potions
             battle.use_item()
+            self.potion_inventory = battle.potions
+            self.save_game()
             self.battle_message = "Potion used." if battle.potions < before else "No potion used."
         elif key == pg.K_6:
             before = len(self.fish_collection)
@@ -711,16 +822,34 @@ class Game:
             overlay.fill((0, 0, 0, 190))
             self.screen.blit(overlay, (0, 0))
             #made it so that the player can see the merchant store and all of the options available to them
-            self.draw_text("MERCHANT STORE", 32, WHITE, 30, 25)
-            self.draw_text("Coins: " + str(self.player.coins), 22, WHITE, 30, 75)
-            self.draw_text("Nets owned: " + str(len(self.nets)), 18, WHITE, 400, 75)
-            self.draw_text("Evolution Stones: " + str(self.evolution_stones), 18, WHITE, 400, 100)
-            self.draw_text("N: Buy Basic Net (10 uses)  |  5 coins", 20, WHITE, 30, 125)
-            self.draw_text("S: Buy Evolution Stone  |  15 coins", 20, WHITE, 30, 160)
-            self.draw_text("V: View and sell fish", 20, WHITE, 30, 195)
-            self.draw_text("E or ESC: Close store", 20, WHITE, 30, 230)
-            #checks if the player has pressed the v key to view and sell fish
-            if self.show_fish:
+            if self.show_evolution:
+                self.draw_text("EVOLUTION CHAMBER", 32, WHITE, 30, 25)
+                self.draw_text("Evolution Stones: " + str(self.evolution_stones), 20, WHITE, 30, 75)
+                self.draw_text("Choose a fish with keys 1 to 9. Fish must be level 20+.", 18, WHITE, 30, 112)
+                self.draw_text("Every 10 levels above 20 adds 1% permanent bonus. UP/DOWN changes page.", 16, WHITE, 30, 140)
+                start_index = self.evolution_scroll * 9
+                for i, fish in enumerate(self.fish_collection[start_index:start_index + 9]):
+                    fish_y = 185 + i * 52
+                    self.draw_fish_icon(fish, 30, fish_y, (48, 34))
+                    state = "EVOLVED" if fish.evolution_stage > 0 else "Level " + str(fish.level)
+                    bonus = getattr(fish, "evolution_bonus_percent", 0)
+                    self.draw_text(str(i + 1) + ": " + fish.name + "  " + state + "  Bonus " + str(bonus) + "%", 18, WHITE, 92, fish_y + 7)
+                self.draw_text("E or ESC: Return to merchant", 18, WHITE, 30, HEIGHT - 45)
+            else:
+                self.draw_text("MERCHANT STORE", 32, WHITE, 30, 25)
+                self.draw_text("Coins: " + str(self.player.coins), 22, WHITE, 30, 75)
+                self.draw_text("Nets owned: " + str(len(self.nets)), 18, WHITE, 400, 75)
+                self.draw_text("Evolution Stones: " + str(self.evolution_stones), 18, WHITE, 400, 100)
+                self.draw_text("Potions owned: " + str(self.potion_inventory), 18, WHITE, 400, 125)
+                self.draw_text("N: Buy Basic Net (10 uses)  |  5 coins", 20, WHITE, 30, 125)
+                self.draw_text("C: Buy Common Fish  |  10 coins", 20, WHITE, 30, 160)
+                self.draw_text("S: Buy Evolution Stone  |  15 coins", 20, WHITE, 30, 195)
+                self.draw_text("O: Enter Evolution Chamber", 20, WHITE, 30, 230)
+                self.draw_text("P: Buy Potion (+50 HP)  |  10 coins", 20, WHITE, 400, 160)
+                self.draw_text("M: Medic (heal all fish)  |  1 coin", 20, WHITE, 400, 195)
+                self.draw_text("V: View and sell fish", 20, WHITE, 30, 265)
+                self.draw_text("E or ESC: Close store", 20, WHITE, 30, 300)
+            if self.show_fish and not self.show_evolution:
                 self.draw_text("YOUR FISH", 22, WHITE, 30, 280)
                 for i, fish in enumerate(self.fish_collection[:9]):
                     fish_y = 310 + i * 32
@@ -780,4 +909,3 @@ while g.running:
 # Python documentation: https://docs.python.org/3/
 # AI assistance: OpenAI ChatGPT and CSai50, used for debugging,
 # programming assistance, and development suggestions.
-
