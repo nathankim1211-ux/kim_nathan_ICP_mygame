@@ -254,6 +254,11 @@ class Particle(Sprite):
         self.rect.x = self.pos.x
         self.rect.y = self.pos.y
 
+#floor 2 for my game, maybe will finish maybe not
+class floor3(Sprite):
+    pass
+
+
 #makign floor class 1 and 2 for each to have their own sprite from the grass.png file
 #copied from wall and mob and took a bunch of code from them
 #also had do ask the CS50 to get the positioning for the grass.png
@@ -349,10 +354,10 @@ class Fish:
 
     def __init__(self, random_traits=True):
         #determining the rarity of the fish based on a random number between 1 and 100
-        number = randint(1, 1000)
+        number = randint(1, 10000)
         type = randint(1, 5)
 
-        if number <= 100:
+        if number <= 4000:
             self.rarity = "common"
             if type == 1:
                 self.name = "Salmon"
@@ -364,7 +369,7 @@ class Fish:
                 self.name = "Catfish"
             if type == 5:
                 self.name = "Pike"
-        elif number <= 800:
+        elif number <= 8000:
             self.rarity = "uncommon"
             if type == 1:
                 self.name = "Rainbow Trout"
@@ -376,7 +381,7 @@ class Fish:
                 self.name = "Bluegill"
             if type == 5:
                 self.name = "Crappie"
-        elif number <= 950:
+        elif number <= 9800:
             self.rarity = "rare"
             if type == 1:
                 self.name = "Sturgeon"
@@ -388,7 +393,7 @@ class Fish:
                 self.name = "Eel"
             if type == 5:
                 self.name = "Swordfish"
-        elif number == 1000:
+        elif number == 10000:
             self.rarity = "impossible"
             if type == 1:
                 self.name = "Mermaid"

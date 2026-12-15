@@ -686,6 +686,10 @@ class Game:
         pg.draw.rect(self.screen, (65, 65, 75), (WIDTH - 330, 320, 230, 14), border_radius=5)
         ratio = max(0, battle.enemy.health) / max(1, battle.enemy.max_health)
         pg.draw.rect(self.screen, (205, 75, 75), (WIDTH - 330, 320, int(230 * ratio), 14), border_radius=5)
+
+        # Show the enemy's remaining health percentage beside its health bar.
+        enemy_health_percent = max(0, min(100, ratio * 100))
+        self.draw_text(f"{enemy_health_percent:.1f}%", 16, WHITE, WIDTH - 90, 316)
         pg.draw.line(self.screen, (100, 110, 130), (25, 355), (WIDTH - 25, 355), 2)
         #checks to see if the battle swap menu is open
         if self.battle_swap_open:
