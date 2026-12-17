@@ -938,10 +938,10 @@ class Game:
         #got this stuff from claude, but like changed values since they were hard to see
         if not self.help_open:
             guide_text = "Press I for guide"
-            guide_font = pg.font.Font(pg.font.match_font("arial"), 24)
+            guide_font = pg.font.Font(pg.font.match_font("arial"), 34)
             guide_width = guide_font.size(guide_text)[0]
             guide_x = WIDTH - guide_width - 18
-            self.draw_text(guide_text, 24, BLACK, guide_x, 13)
+            self.draw_text(guide_text, 34, BLACK, guide_x, 13)
 
         pg.display.flip()
 
@@ -959,3 +959,4 @@ while g.running:
 # Python documentation: https://docs.python.org/3/
 # AI assistance: OpenAI ChatGPT and CSai50, used for debugging,
 # programming assistance, and development suggestions.
+# IMPORTANT: Used Ai to create images, cleaned by myself and fitted by myself
