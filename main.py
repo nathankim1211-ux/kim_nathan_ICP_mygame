@@ -65,6 +65,7 @@ class Game:
         self.evolution_scroll = 0
         self.inventory_open = False
         self.inventory_scroll = 0
+        self.help_open = False
         self.battle = None
         self.battle_mob = None
         self.battle_message = ""
@@ -746,6 +747,15 @@ class Game:
                         self.inventory_scroll = min(max(0, (len(self.fish_collection) - 1) // 3 - max_rows + 1), self.inventory_scroll + 1)
                     elif event.key == pg.K_UP:
                         self.inventory_scroll = max(0, self.inventory_scroll - 1)
+                    
+                #added this code so player can open the help menu by pressing i
+                elif self.help_open:
+                    if event.key in (pg.K_i, pg.K_ESCAPE):
+                        self.help_open = False
+
+                elif event.key == pg.K_i:
+                    self.help_open = True
+
                 #makes it so that the player can open the inventory by pressing the tab key
                 elif event.key == pg.K_TAB:
                     self.inventory_open = True
@@ -797,8 +807,9 @@ class Game:
 
     #updating the screen and all of the sprites
     def update(self):
-        self.all_sprites.update()
-        if self.battle is None and not self.inventory_open and not self.shop_open:
+        if not self.help_open:
+            self.all_sprites.update()
+        if self.battle is None and not self.inventory_open and not self.shop_open and not self.help_open:
             for mob in self.all_mobs:
                 if self.player.rect.colliderect(mob.rect):
                     self.start_battle(mob)
@@ -896,6 +907,41 @@ class Game:
             panel.fill((0, 0, 0, 190))
             self.screen.blit(panel, (20, HEIGHT - 55))
             self.draw_text(self.battle_message, 18, YELLOW, 32, HEIGHT - 47)
+
+        # Show general controls when the player presses I. Shop commands are intentionally excluded.
+        #made chat gpt write all this, was not going to do it myself since it would be really time consuming
+        # it is just a list of all controls in the game
+        if self.help_open:
+            overlay = pg.Surface((WIDTH, HEIGHT), pg.SRCALPHA)
+            overlay.fill((0, 0, 0, 225))
+            self.screen.blit(overlay, (0, 0))
+            self.draw_text("KEYBOARD CONTROLS", 32, WHITE, 30, 25)
+            self.draw_text("MOVEMENT", 21, YELLOW, 30, 85)
+            self.draw_text("W A S D  Move around", 19, WHITE, 45, 120)
+            self.draw_text("WORLD", 21, YELLOW, 30, 175)
+            self.draw_text("F  Fish near a lake", 19, WHITE, 45, 210)
+            self.draw_text("E  Interact with a merchant", 19, WHITE, 45, 245)
+            self.draw_text("TAB  Open or close your fish collection", 19, WHITE, 45, 280)
+            self.draw_text("FISHING", 21, YELLOW, 30, 335)
+            self.draw_text("SPACE  Hook a fish when it bites", 19, WHITE, 45, 370)
+            self.draw_text("ESC  Stop fishing", 19, WHITE, 45, 405)
+            self.draw_text("BATTLES", 21, YELLOW, WIDTH // 2 + 20, 85)
+            self.draw_text("1, 2, 3  Use your regular attacks", 18, WHITE, WIDTH // 2 + 35, 120)
+            self.draw_text("4  Use your special attack", 18, WHITE, WIDTH // 2 + 35, 155)
+            self.draw_text("5  Use a potion", 18, WHITE, WIDTH // 2 + 35, 190)
+            self.draw_text("6  Try to catch the enemy fish", 18, WHITE, WIDTH // 2 + 35, 225)
+            self.draw_text("TAB  Switch to another fish", 18, WHITE, WIDTH // 2 + 35, 260)
+            self.draw_text("ENTER  Continue after a battle", 18, WHITE, WIDTH // 2 + 35, 295)
+            self.draw_text("Press I or ESC to close", 19, YELLOW, 30, HEIGHT - 50)
+
+        # Keep a small reminder visible in the top-right corner during gameplay.
+        #got this stuff from claude, but like changed values since they were hard to see
+        if not self.help_open:
+            guide_text = "Press I for guide"
+            guide_font = pg.font.Font(pg.font.match_font("arial"), 24)
+            guide_width = guide_font.size(guide_text)[0]
+            guide_x = WIDTH - guide_width - 18
+            self.draw_text(guide_text, 24, BLACK, guide_x, 13)
 
         pg.display.flip()
 
